@@ -1,245 +1,127 @@
 # Leafora Backend
 
-The Leafora backend provides the API responsible for receiving plant images from the frontend, preprocessing them, and using the trained EfficientNetB0 model to predict the plant disease.
+The Leafora backend receives plant leaf images from the frontend, preprocesses them, predicts one of 38 PlantVillage classes using a trained EfficientNetB0 model, and adds structured care guidance using Gemini.
 
-It is built using **Python, FastAPI, TensorFlow, and Pillow**.
+Built with **Python, FastAPI, TensorFlow / Keras, Pillow and NumPy**.
 
-## 1. Backend Structure
+## 1. Structure
 
 ```text
 backend/
 ├── app/
-│   ├── __init__.py
-│   ├── main.py
-│   ├── preprocessing.py
-│   └── model.py
-│
+│   ├── main.py            # FastAPI app, validation, CORS, endpoints
+│   ├── model.py           # Model loading and prediction
+│   ├── preprocessing.py   # RGB conversion and 224x224 resize
+│   └── advice.py          # Gemini advice, fallback, and cache
 ├── model/
-│   ├── efficientnetb0.keras
+│   ├── efficientnetb0_plant.keras
 │   └── class_labels.json
-│
 ├── requirements.txt
 └── README.md
 ```
 
-### Main Components
+| File | Purpose |
+| --- | --- |
+| `main.py` | Defines `/`, `/health` and `/predict`; validates uploads; attaches advice to the result. |
+| `preprocessing.py` | Converts images to RGB, resizes to 224 × 224, adds a batch dimension. |
+| `model.py` | Loads EfficientNetB0 and the 38 class labels, then returns the top prediction and confidence. |
+| `advice.py` | Requests five short text sections from Gemini, caches them per disease, and falls back safely. |
+| `class_labels.json` | Maps model output indices to PlantVillage class names. |
 
-| File | Description |
-|---|---|
-| `main.py` | Initializes the FastAPI application, configures CORS, validates uploaded images, and defines the API endpoints. |
-| `preprocessing.py` | Resizes uploaded images to the required 224 × 224 dimensions and prepares them for model inference. |
-| `model.py` | Loads the trained EfficientNetB0 model and class-label mapping, then generates disease predictions. |
-| `efficientnetb0.keras` | Saved EfficientNetB0 model containing the trained weights. |
-| `class_labels.json` | Maps the model's output indices to their corresponding plant disease class names. |
-| `requirements.txt` | Lists the Python dependencies required to run the backend. |
+## 2. Setup
 
-## 2. Prerequisites
+Use a Python version supported by the TensorFlow release in `requirements.txt`. A virtual environment is recommended.
 
-Before running the backend, make sure you have:
-
-- Python 3.10 or a compatible version supported by the installed TensorFlow release.
-- pip (Python package manager).
-- The Leafora source code.
-- The trained model and class-label files in the `backend/model/` directory.
-
-## 3. Installation and Setup
-
-### Step 1: Navigate to the Backend Directory
-
-Open the project in VS Code and navigate to the backend folder:
-
-```powershell
+```sh
 cd backend
-```
-
-### Step 2: Create a Virtual Environment
-
-Create an isolated Python environment for the backend dependencies:
-
-```powershell
-python -m venv .venv
-```
-
-### Step 3: Activate the Virtual Environment
-
-For Windows PowerShell:
-
-```powershell
-.venv\Scripts\Activate.ps1
-```
-
-### Step 4: Install Dependencies
-
-Install the required packages:
-
-```powershell
-python -m pip install -r requirements.txt
-```
-
-## 4. Running the Backend
-
-Start the FastAPI development server from inside the `backend` directory:
-
-```powershell
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
+python3 -m pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-The backend will run locally at:
+The server runs at `http://127.0.0.1:8000`. Interactive docs: `http://127.0.0.1:8000/docs`.
 
-```text
-http://127.0.0.1:8000
+> The `.keras` model was saved with a newer Keras than some Python 3.9 environments can load. If startup fails with `quantization_config`, either use Python 3.11+ with a matching Keras or use a model export compatible with the installed Keras version.
+
+## 3. Gemini configuration (optional)
+
+Create `backend/.env` with a free Gemini API key:
+
+```env
+GEMINI_API_KEY=your_key_here
 ```
 
-The `--reload` option automatically restarts the server when changes are made to the backend source code.
+`.env` is gitignored and must never be committed. The model used is `gemini-3.5-flash-lite`.
 
-### Interactive API Documentation
+If the key is absent, invalid, or Gemini is slow/unavailable, `advice.py` returns generic but safe text for all five sections. The API always succeeds.
 
-FastAPI automatically generates interactive API documentation.
+## 4. Endpoints
 
-Open the following URL in your browser:
+### `GET /health`
 
-```text
-http://127.0.0.1:8000/docs
-```
-
-The documentation allows you to test the API endpoints and upload images without using the frontend.
-
-## 5. API Endpoints
-
-### GET `/health`
-
-Checks whether the backend service is running.
-
-**Example request:**
-
-```bash
+```sh
 curl http://127.0.0.1:8000/health
 ```
 
-**Expected response:**
-
 ```json
-{
-  "status": "healthy"
-}
+{"status":"healthy"}
 ```
 
-### POST `/predict`
+### `POST /predict`
 
-Receives an uploaded plant image, preprocesses it, and passes it to the EfficientNetB0 model for classification.
+Request: `multipart/form-data`, field name `file`, max 10 MB.
 
-**Request:**
-
-- Method: `POST`
-- Endpoint: `/predict`
-- Content type: `multipart/form-data`
-- Required field: `file`
-- Accepted input: Image file
-
-**Example request using cURL:**
-
-```bash
-curl -X POST "http://127.0.0.1:8000/predict" \
-  -F "file=@plant_image.jpg"
+```sh
+curl -X POST "http://127.0.0.1:8000/predict" -F "file=@leaf.jpg"
 ```
 
-**Example response:**
+Example response:
 
 ```json
 {
   "disease": "Tomato___Early_blight",
-  "confidence": 97.42
+  "confidence": 87.14,
+  "advice": {
+    "organic": ["...", "..."],
+    "chemical": ["...", "..."],
+    "prevention": ["...", "..."]
+  },
+  "fieldObservations": ["...", "..."],
+  "careRecommendations": ["...", "..."]
 }
 ```
 
-The response contains:
-
 | Field | Description |
-|---|---|
-| `disease` | Predicted plant disease class returned by the model. |
-| `confidence` | Confidence score of the predicted class, expressed as a percentage. |
+| --- | --- |
+| `disease` | Predicted class name, one of 38 PlantVillage labels. |
+| `confidence` | Probability for the predicted class, 0–100. |
+| `advice` | Organic, chemical and prevention treatment suggestions. |
+| `fieldObservations` | Guidance on what to look for to confirm the condition. |
+| `careRecommendations` | General care advice while the plant recovers. |
 
-*The values above are illustrative. Actual predictions and confidence scores depend on the uploaded image.*
+The observation and care sections are generated from the **predicted label**, not from direct visual inspection by Gemini.
 
-### Image Validation
+### Validation
 
-The `/predict` endpoint performs basic validation before processing an uploaded image:
+Requests are rejected when the file is missing, empty, larger than 10 MB, or cannot be opened as a supported image. Errors return HTTP 400, 413 or 422.
 
-- Checks that a file was uploaded.
-- Rejects empty files.
-- Rejects files larger than 10 MB.
-- Checks whether the uploaded file can be opened as a supported image.
+## 5. Frontend integration
 
-Invalid uploads return an appropriate HTTP error response.
-
-## 6. Frontend Integration
-
-The backend communicates with the React + TypeScript frontend through HTTP requests.
-
-The frontend uses Axios to send image files to the FastAPI `/predict` endpoint.
-
-### Configure the Frontend Environment
-
-Create a `.env` file in the frontend directory (the directory containing its `package.json`):
+Create `.env.local` in the project root:
 
 ```env
 VITE_API_BASE_URL=http://127.0.0.1:8000
 VITE_PREDICT_PATH=/predict
 ```
 
-Restart the Vite development server after changing environment variables.
+Restart Vite after changing these values. The frontend sends the image in the `file` field and reads `disease`, `confidence`, `advice`, `fieldObservations` and `careRecommendations`.
 
-### Request Flow
+CORS in `main.py` allows `http://localhost:5173`. Update the allowed origin if the frontend uses another host or port.
 
-1. The user uploads a plant image through the Leafora frontend.
-2. The frontend creates a `FormData` object containing the image under the field name `file`.
-3. Axios sends a POST request to the backend's `/predict` endpoint.
-4. FastAPI receives and validates the uploaded image.
-5. The preprocessing module resizes and prepares the image.
-6. The trained EfficientNetB0 model generates a prediction.
-7. The backend returns the predicted disease class and confidence score as JSON.
-8. The frontend processes the response and displays the diagnosis in the report interface.
+## 6. Notes
 
-### CORS Configuration
-
-Cross-Origin Resource Sharing (CORS) is configured in `main.py` to allow the frontend development server to communicate with the backend.
-
-The configured frontend origin is:
-
-```text
-http://localhost:5173
-```
-
-If the frontend runs on a different host or port, update the allowed origin in `main.py` accordingly.
-
-## 7. Important Notes
-
-- The trained model and class-label mapping must be stored in `backend/model/`.
-- The class-label indices must match the exact class ordering used during model training.
-- The model expects images to be resized to 224 × 224 pixels and processed consistently with the training pipeline.
-- The frontend must send the uploaded image using the multipart form field name `file`.
-- The backend and frontend must both be running locally for the complete application workflow.
-- Do not upload virtual environments, private credentials, or unnecessary generated files to GitHub.
-
-## 8. Running the Complete Application
-
-To run Leafora locally, start both services in separate terminals.
-
-**Terminal 1 — Backend**
-
-```powershell
-cd backend
-.venv\Scripts\Activate.ps1
-uvicorn app.main:app --reload
-```
-
-**Terminal 2 — Frontend**
-
-Navigate to the frontend directory and run:
-
-```powershell
-npm install
-npm run dev
-```
-
-The frontend and backend should now be running, allowing users to upload plant images and receive model predictions through the application.
+- Keep the trained model and class-label map in `backend/model/`.
+- Class order in `class_labels.json` must match the model's training order.
+- Images are resized to 224 × 224 with the same TensorFlow resize operation used in training.
+- Never commit `.env`, virtual environments, model patches or credentials.

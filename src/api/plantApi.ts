@@ -1,18 +1,25 @@
 
 import { isAxiosError } from 'axios';
-import type { DiagnosisResponse, Specimen } from '../types/plant.types';
+import type { ReportDiagnosis, Specimen } from '../types/plant.types';
 import { axiosInstance } from './axiosInstance';
 import { endpoints } from './endpoints';
 
 interface ModelPrediction {
   disease: string;
   confidence: number;
+  advice?: {
+    organic: string[];
+    chemical: string[];
+    prevention: string[];
+  };
+  fieldObservations?: string[];
+  careRecommendations?: string[];
 }
 
 export async function diagnosePlant(
   file: File,
   specimen: Specimen,
-): Promise<DiagnosisResponse> {
+): Promise<ReportDiagnosis> {
   const payload = new FormData();
   payload.append('file', file);
 
@@ -39,9 +46,20 @@ export async function diagnosePlant(
     predictedCondition: condition?.replaceAll('_', ' ') ?? detectedClass,
     detectedClass,
     confidence: data.confidence / 100,
-    fieldObservations: [],
-    careRecommendations: [],
+    advice: isAdvice(data.advice) ? data.advice : undefined,
+    fieldObservations: isStringList(data.fieldObservations) ? data.fieldObservations : [],
+    careRecommendations: isStringList(data.careRecommendations) ? data.careRecommendations : [],
   };
+}
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(item => typeof item === 'string');
+}
+
+function isAdvice(value: unknown): value is NonNullable<ModelPrediction['advice']> {
+  if (!value || typeof value !== 'object') return false;
+  const data = value as Record<string, unknown>;
+  return ['organic', 'chemical', 'prevention'].every(key => isStringList(data[key]));
 }
 
 function isModelPrediction(value: unknown): value is ModelPrediction {

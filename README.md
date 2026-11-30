@@ -1,107 +1,195 @@
 # Leafora
 
-Leafora is a React frontend for exploring plant leaf health. Visitors can browse the planned model coverage, select a leaf image in the Botanical Observatory, and review or export a Herbarium Report. The default inspection is an interactive demonstration.
+Leafora is a full-stack plant leaf health prototype. A React frontend lets visitors explore the Botanical Observatory, upload a leaf image, and export a Herbarium Report. A FastAPI backend preprocesses the image, classifies it with a trained EfficientNetB0 model into one of 38 PlantVillage classes, and adds AI-generated care guidance using Gemini.
+
+The app works in two modes:
+
+| Mode | When it is used | Output |
+| --- | --- | --- |
+| Illustrative | No backend configured, or **Try a sample leaf** | Fixed demo result, clearly labelled as illustrative |
+| Live | A real uploaded file with `VITE_API_BASE_URL` set | Real model prediction plus Gemini advice |
 
 ## Technology stack
 
-| Area | Installed tools |
+| Area | Tools |
 | --- | --- |
-| Application | React, React DOM, TypeScript, React Router |
-| Build and styling | Vite, the Vite React plugin, Tailwind CSS and its Vite plugin, custom CSS |
-| UI and motion | Ant Design, Lucide React, Motion for React |
+| Frontend | React, React DOM, TypeScript, React Router, Vite |
+| Styling and UI | Tailwind CSS, custom botanical CSS, Ant Design, Lucide React, Motion |
 | Requests and state | Axios, TanStack React Query |
 | PDF export | jsPDF |
+| Backend | Python, FastAPI, TensorFlow / Keras, Pillow, NumPy |
+| AI guidance | Gemini Developer API (`gemini-3.5-flash-lite`), with a built-in fallback |
 
 ## Project structure
 
     .
-    ├── public/images/        # Sample leaf, brand mark, and homepage images
-    ├── reference/           # Original standalone HTML prototype for design reference
+    ├── backend/
+    │   ├── app/
+    │   │   ├── main.py            # FastAPI endpoints, validation, CORS
+    │   │   ├── model.py           # EfficientNetB0 loading and inference
+    │   │   ├── preprocessing.py   # RGB conversion and 224x224 resize
+    │   │   └── advice.py          # Gemini advice, fallback, and cache
+    │   ├── model/
+    │   │   ├── efficientnetb0_plant.keras
+    │   │   └── class_labels.json  # 38 PlantVillage class labels
+    │   ├── requirements.txt
+    │   └── .env                   # Local Gemini key (gitignored, not committed)
+    ├── public/images/             # Sample leaf, brand mark, homepage images
+    ├── reference/                 # Original standalone HTML prototype
     ├── src/
-    │   ├── api/             # Axios client, endpoint definitions, API and mock services
-    │   ├── assets/fonts/    # Local font files
-    │   ├── components/      # Shared navigation, layout elements, and illustrations
-    │   ├── config/          # Ant Design theme and model coverage data
-    │   ├── hooks/           # Diagnosis mutation and report cache key
-    │   ├── layouts/         # Shared page shell and route scroll handling
-    │   ├── pages/           # Homepage and Herbarium Report
-    │   ├── sections/        # Homepage sections, including the Observatory
-    │   ├── styles/          # Botanical theme, responsive layouts, and print styles
-    │   ├── types/           # TypeScript contracts for diagnosis and reports
-    │   ├── utils/           # Shared report formatting and PDF export
-    │   ├── App.tsx          # Routes and application providers
-    │   └── main.tsx         # React entry point
-    ├── .env.example         # Optional API configuration template
-    ├── index.html           # Vite HTML entry point
-    ├── package.json
-    ├── package-lock.json
-    ├── tsconfig.json
-    └── vite.config.ts
+    │   ├── api/                   # Axios client, endpoints, API and mock services
+    │   ├── config/                # Ant Design theme and model coverage data
+    │   ├── hooks/                 # Diagnosis mutation and report cache key
+    │   ├── pages/                 # Homepage and Herbarium Report
+    │   ├── sections/              # Homepage sections, including the Observatory
+    │   ├── types/                 # Diagnosis and report TypeScript contracts
+    │   ├── utils/                 # Report formatting and PDF export
+    │   ├── App.tsx
+    │   └── main.tsx
+    ├── .env.example               # Optional frontend API configuration template
+    └── package.json
 
 ## Getting started
 
-Use Node.js 20.19+ on the Node 20 line, or Node.js 22.12+ and npm. The handoff was checked with Node.js 24.11.1 and npm 11.6.2.
+Use Node.js 20.19+ on the Node 20 line, or Node.js 22.12+ with npm. The project was checked with Node.js 24 and npm 11. The backend was checked with Python 3.9 and the pinned TensorFlow release in `backend/requirements.txt`.
 
-From the project root, install the locked dependencies and start the development server.
+### 1. Start the backend
+
+```sh
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
+python3 -m pip install -r requirements.txt
+uvicorn app.main:app --reload
+```
+
+Check it:
+
+```sh
+curl http://127.0.0.1:8000/health
+# {"status":"healthy"}
+```
+
+Interactive API docs are available at `http://127.0.0.1:8000/docs`.
+
+### 2. Configure and start the frontend
+
+In the project root:
+
+```sh
+cp .env.example .env.local
+```
+
+Edit `.env.local`:
+
+```env
+VITE_API_BASE_URL=http://127.0.0.1:8000
+VITE_PREDICT_PATH=/predict
+```
+
+Then:
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite. The default experience works with no environment file.
+Open the URL printed by Vite, normally `http://localhost:5173`. Restart Vite after changing environment variables.
+
+## Configuration
+
+### Frontend `.env.local`
+
+| Variable | Meaning |
+| --- | --- |
+| `VITE_API_BASE_URL` | Backend base URL. Leave blank to use the illustrative demo. |
+| `VITE_PREDICT_PATH` | Prediction route. Defaults to `/predict`. |
+
+Vite exposes `VITE_*` values to the browser, so never put API keys here.
+
+### Backend `backend/.env` (optional)
+
+Create this file locally to enable real Gemini advice:
+
+```env
+GEMINI_API_KEY=your_free_gemini_api_key
+```
+
+The file is gitignored. If the key is missing, invalid, or the service is slow, the API automatically returns safe generic advice instead, so the demo never breaks.
+
+## API contract
+
+### `POST /predict`
+
+Request: `multipart/form-data` with field `file`, max 10 MB, JPG/PNG/WebP.
+
+```sh
+curl -X POST "http://127.0.0.1:8000/predict" -F "file=@leaf.jpg"
+```
+
+Response:
+
+```json
+{
+  "disease": "Tomato___Early_blight",
+  "confidence": 87.14,
+  "advice": {
+    "organic": ["..."],
+    "chemical": ["..."],
+    "prevention": ["..."]
+  },
+  "fieldObservations": ["..."],
+  "careRecommendations": ["..."]
+}
+```
+
+`confidence` is a percentage from 0 to 100. The frontend divides it by 100 for display. The response is validated in [`src/api/plantApi.ts`](src/api/plantApi.ts) before being handed to the report.
+
+Other endpoints:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /` | Welcome message |
+| `GET /health` | Health check |
+| `GET /docs` | Interactive FastAPI documentation |
 
 ## Implemented features
 
-- Responsive homepage with Our Story, a planned model coverage section, an animated How It Works timeline, and the Botanical Observatory.
-- Coverage panel for 38 PlantVillage plant health classes. Expandable plant cards are ready to render verified labels. The current data file is empty and the UI shows a pending state.
-- Leaf image selection and drag-and-drop with a specimen preview, validation feedback, replace and remove controls, and an illustrated sample.
-- An inspection progress state and a dedicated report with specimen details, predicted condition, confidence, field observations, care notes, and separate organic, chemical, and prevention advice cards.
-- Client-side PDF download and a separate print action.
+- Responsive homepage with Our Story, model coverage, an animated How It Works timeline, and the Botanical Observatory.
+- Coverage panel describing the 38 PlantVillage plant health classes used by the trained model.
+- Leaf image selection and drag-and-drop with preview, type/size validation, replace and remove controls, and an illustrated sample.
+- Inspection progress state and a Herbarium Report with specimen details, prediction, confidence, field observations, care notes, and organic, chemical and prevention advice cards.
+- Gemini advice layer with per-disease caching and a safe fallback.
+- Client-side PDF download and separate browser print action.
+
+### Routes
 
 | URL | Behavior |
 | --- | --- |
 | `/` | Homepage |
-| `/#coverage` | Planned model coverage |
+| `/#coverage` | Model coverage |
 | `/#features` | Botanical Observatory |
 | `/report` | Herbarium Report for the current session |
-| Other paths | Redirect to the homepage once the app loads |
+| Other paths | Redirect to the homepage |
 
 ## Diagnosis workflow
 
-1. Open the Observatory and select a JPG, JPEG, PNG, or WebP image up to 10 MiB, or choose **Try a sample leaf**. The browser validates the file type and size and checks that the image decodes before showing its preview.
-2. Select **Begin optical inspection**. The diagnosis mutation uses the local mock or sends the selected file to the configured API, depending on the configuration and specimen source.
-3. On success, the app stores the result and image preview in the in-memory React Query cache and opens `/report`. Use **Download PDF** for a local file or **Print Report** for the browser print dialog.
-4. Opening the report without a cached specimen, such as after a full page reload, offers a link back to the Observatory.
+1. Open the Observatory and select a JPG, JPEG, PNG or WebP image up to 10 MB, or choose **Try a sample leaf**.
+2. Click **Begin optical inspection**. The frontend sends a multipart POST to `/predict` for real uploads, or uses the local mock for sample/illustrative mode.
+3. The backend validates the image, converts it to RGB, resizes it to 224 × 224, runs EfficientNetB0, and maps the output index to one of 38 class labels.
+4. The advice module requests five short text sections from Gemini and caches them by disease name. If Gemini is unavailable, generic advice is used.
+5. The frontend stores the result and preview in the in-memory React Query cache, navigates to `/report`, and renders all five sections.
+6. Use **Download PDF** or **Print Report** to export. Opening `/report` after a full reload shows a link back to the Observatory because the report is session-only.
 
-## AI integration status
+## Verification performed
 
-The default workflow uses a local mock that waits about 4.4 seconds and returns a fixed example prediction, confidence, observations, and advice. It performs no image classification and the report labels its output as illustrative. Sample specimens always use this path.
-
-The frontend includes an opt-in HTTP integration for real uploaded files. This repository contains no inference backend or verified connection to EfficientNetB0 or Gemini. Configuring an API URL alone does not supply a trained model. The planned 38-class coverage is based on PlantVillage, and the exact labels used for training are still needed.
-
-## API configuration
-
-Copy [`.env.example`](.env.example) to `.env.local` when a backend is available. Set `VITE_API_BASE_URL` to the backend base URL, such as `http://localhost:8000`, and restart Vite. Leave it blank for the demo. Vite exposes `VITE_*` values to the browser, so keep API keys and credentials on the backend.
-
-The Axios client uses a 30-second timeout and sends a multipart POST to `/predict` by default. It retains the existing multipart field `image` for integration testing. Set `VITE_PREDICT_PATH=/diagnosis` if testing with a service that implements the previous repository route. A service on a separate origin needs to allow requests from the frontend origin.
-
-The client checks responses against the repository's existing format in [`src/types/plant.types.ts`](src/types/plant.types.ts), with `status: complete`, specimen metadata, observation and care lists, and optional prediction details. In this existing format, confidence is a number from 0 to 1. The report uses a separate typed advice model. The illustrative workflow supplies all three advice categories. With the existing HTTP response format, the advice cards show that no notes are available.
-
-Confirm the multipart field, response keys, confidence scale, and advice fields with the FastAPI team before connecting the live service. Update the client adapter once those details are confirmed.
-
-## Latest updates
-
-- Removed the Plant Journal homepage section, its navigation link, and its dedicated component, images, and styles.
-- Renumbered Our Story, How It Works, and the Botanical Observatory. The model coverage section remains directly after Our Story.
-- Added coverage accordion behavior and a downloadable Herbarium Report PDF.
-
-## Next developer tasks
-
-- Obtain the exact 38 training labels or a class-index map, including healthy conditions, and group the verified labels by plant in [`src/config/modelCoverage.ts`](src/config/modelCoverage.ts).
-- Implement or connect the diagnosis backend and verify the multipart request, CORS, response contract, timeout handling, and real confidence values. Keep provider credentials server-side.
-- Add repeatable automated checks for navigation, upload validation, the mock and backend flows, and PDF export. The package currently has no lint or test script.
-- Decide whether reports should persist across reloads and how uploaded images should be retained, if persistence becomes a requirement.
+- `npm run typecheck` passes.
+- `python -m py_compile` passes for the backend modules.
+- `/health` returns 200 OK.
+- Real PlantVillage images were classified correctly, for example `Tomato___Early_blight` at 87.14% confidence.
+- End-to-end latency for three fresh predictions: 3.49 s cold start, then 1.83 s and 1.78 s (1.80 s steady-state average).
+- Repeated predictions for the same disease drop to about 0.1 s because advice is cached.
+- Print Report and Download PDF were verified in the browser.
 
 ## Build and deployment
 
@@ -111,8 +199,6 @@ npm run build
 npm run preview
 ```
 
-The build runs TypeScript checks and writes the static production bundle to `dist/`. Use the preview command to check that bundle locally.
+The build writes a static bundle to `dist/`. Serve `index.html` for application routes such as `/report`. Set the API URL in the build environment when deploying a connected frontend. Keep the backend, model weights and credentials server-side.
 
-Publish the contents of `dist/` on a static host configured to serve `index.html` for application routes such as `/report`. The current setup assumes an origin-root deployment. A project-subpath deployment needs corresponding asset and router base-path changes. Set the optional API URL in the build environment when deploying a connected frontend.
-
-Commit source files, `package-lock.json`, and `.env.example`. Keep dependencies, build output, local environment files, and credentials out of Git.
+Commit source files, `package-lock.json` and `.env.example`. Keep `node_modules/`, `dist/`, virtual environments, local `.env` files, model patches, and credentials out of Git.

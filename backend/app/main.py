@@ -6,6 +6,7 @@ from PIL import Image, UnidentifiedImageError
 
 from app.preprocessing import preprocess_image
 from app.model import predict_image
+from app.advice import ADVICE_KEYS, NOTE_KEYS, get_advice
 
 app = FastAPI(title="Leafora API")
 
@@ -58,6 +59,10 @@ async def predict(file: UploadFile = File(...)):
         image_array = preprocess_image(image)
 
         result = predict_image(image_array)
+        report_text = get_advice(result["disease"])
+        result["advice"] = {key: report_text[key] for key in ADVICE_KEYS}
+        for key in NOTE_KEYS:
+            result[key] = report_text[key]
 
         return result
 
